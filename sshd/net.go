@@ -47,7 +47,16 @@ func (l *SSHListener) handleConn(conn net.Conn) (*Terminal, error) {
 
 	// FIXME: Disconnect if too many faulty requests? (Avoid DoS.)
 	go ssh.DiscardRequests(requests)
-	return NewSession(sshConn, channels)
+	term, err := NewSession(sshConn, channels)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := term.Exec(); ok {
+		// A command, not somebody typing: what it may read is its own
+		// business (an image upload would never fit the typing rate).
+		Unlimit(conn)
+	}
+	return term, nil
 }
 
 // Serve Accepts incoming connections as terminal requests and yield them

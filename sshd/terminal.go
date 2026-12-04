@@ -87,9 +87,14 @@ type Terminal struct {
 	done      chan struct{}
 	closeOnce sync.Once
 
-	mu   sync.Mutex
-	env  []EnvVar
-	term string
+	mu     sync.Mutex
+	env    []EnvVar
+	term   string
+	exec   string
+	isExec bool
+
+	// Size of a character cell in pixels, 0 if the client did not say.
+	cellW, cellH float64
 }
 
 // Make new terminal from a session channel
@@ -191,6 +196,20 @@ func (t *Terminal) listen(requests <-chan *ssh.Request, ready chan<- struct{}) {
 				hasShell = true
 				close(ready)
 			}
+		case "exec":
+			// `ssh host command`: no chat session, the command gets the
+			// channel (see Exec).
+			var cmd string
+			if !hasShell {
+				cmd, _, ok = parseString(req.Payload)
+			}
+			if ok {
+				hasShell = true
+				t.mu.Lock()
+				t.exec, t.isExec = cmd, true
+				t.mu.Unlock()
+				close(ready)
+			}
 		case "pty-req":
 			var term string
 			term, width, height, ok = parsePtyRequest(req.Payload)
@@ -202,10 +221,14 @@ func (t *Terminal) listen(requests <-chan *ssh.Request, ready chan<- struct{}) {
 				t.mu.Lock()
 				t.term = term
 				t.mu.Unlock()
+				if _, rest, ok := parseString(req.Payload); ok {
+					t.setCell(rest)
+				}
 			}
 		case "window-change":
 			width, height, ok = parseWinchRequest(req.Payload)
 			if ok {
+				t.setCell(req.Payload)
 				// TODO: Hardcode width to 100000?
 				err := t.SetSize(width, height)
 				ok = err == nil
@@ -245,4 +268,65 @@ func (t *Terminal) Term() string {
 		return t.term
 	}
 	return Env(t.env).Get("TERM")
+}
+
+// Exec returns the command of a session started as `ssh host command`
+// rather than as a shell, and whether it is one. Such a session is no chat
+// terminal: the command reads the channel as its stdin and writes its
+// result there, then ends it with Exit.
+func (t *Terminal) Exec() (cmd string, ok bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.exec, t.isExec
+}
+
+// Exit reports an exit status to the client and ends the session. The
+// client is given a moment to hang up by itself, which it does once its
+// only channel is closed: dropping the connection under it would make it
+// complain instead of returning the status.
+func (t *Terminal) Exit(status int) error {
+	payload := ssh.Marshal(struct{ Status uint32 }{uint32(status)})
+	t.Channel.SendRequest("exit-status", false, payload)
+	t.Channel.Close()
+
+	if conn, ok := t.Conn.(interface{ Wait() error }); ok {
+		gone := make(chan struct{})
+		go func() {
+			conn.Wait()
+			close(gone)
+		}()
+		select {
+		case <-gone:
+		case <-t.done:
+		case <-time.After(5 * time.Second):
+		}
+	}
+	return t.Close()
+}
+
+// setCell works out the size of a character cell from the dimensions of a
+// pty-req or window-change request: columns, rows, then the same in pixels.
+func (t *Terminal) setCell(dims []byte) {
+	var v [4]uint32
+	var ok bool
+	for i := range v {
+		if v[i], dims, ok = parseUint32(dims); !ok {
+			return
+		}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.cellW, t.cellH = 0, 0
+	if v[0] > 0 && v[1] > 0 && v[2] > 0 && v[3] > 0 {
+		t.cellW = float64(v[2]) / float64(v[0])
+		t.cellH = float64(v[3]) / float64(v[1])
+	}
+}
+
+// CellSize returns the size of a character cell in pixels, zeros if the
+// client did not report its window's pixel size.
+func (t *Terminal) CellSize() (width, height float64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.cellW, t.cellH
 }

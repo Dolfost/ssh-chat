@@ -12,7 +12,10 @@ import (
 	"github.com/shazow/ssh-chat/set"
 )
 
+// historyLen is how many messages a user is shown on joining, historyKeep how
+// many the room remembers: the ones a user can still reach to answer or copy.
 const historyLen = 20
+const historyKeep = 100
 const roomBuffer = 10
 
 // ErrRoomClosed is the error returned when a message is sent to a room that is already
@@ -64,7 +67,7 @@ func NewRoom() *Room {
 
 	return &Room{
 		broadcast: broadcast,
-		history:   message.NewHistory(historyLen),
+		history:   message.NewHistory(historyKeep),
 		commands:  *defaultCommands,
 
 		Members: set.New(),
@@ -274,4 +277,21 @@ func (r *Room) NamesPrefix(prefix string) []string {
 		names = append(names, user.ID())
 	}
 	return names
+}
+
+// Recent returns the public messages of the room's history that u was shown
+// (those of users u ignores left out), oldest first.
+func (r *Room) Recent(u *message.User) []message.PublicMsg {
+	var msgs []message.PublicMsg
+	for _, m := range r.history.Get(historyKeep) {
+		pm, ok := m.(message.PublicMsg)
+		if !ok {
+			continue
+		}
+		if from := pm.From(); from != nil && u != nil && u.Ignored.In(from.ID()) {
+			continue
+		}
+		msgs = append(msgs, pm)
+	}
+	return msgs
 }

@@ -5,3 +5,5 @@ ssh-chat
 *.log
 .*
 vendor/
+result
+result-*

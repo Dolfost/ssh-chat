@@ -3,6 +3,7 @@ package sshd
 import (
 	"io"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/shazow/rateio"
@@ -11,6 +12,28 @@ import (
 type limitedConn struct {
 	net.Conn
 	io.Reader // Our rate-limited io.Reader for net.Conn
+	limiter   *switchLimiter
+}
+
+// switchLimiter is a limiter that can be turned off for good: a session that
+// turns out to be an upload is bounded by its size, not by a typing rate.
+type switchLimiter struct {
+	rateio.Limiter
+	off atomic.Bool
+}
+
+func (l *switchLimiter) Count(n int) error {
+	if l.off.Load() {
+		return nil
+	}
+	return l.Limiter.Count(n)
+}
+
+// Unlimit stops rate-limiting what is read from conn, if it was limited.
+func Unlimit(conn net.Conn) {
+	if c, ok := conn.(*limitedConn); ok {
+		c.limiter.off.Store(true)
+	}
 }
 
 func (r *limitedConn) Read(p []byte) (n int, err error) {
@@ -19,9 +42,11 @@ func (r *limitedConn) Read(p []byte) (n int, err error) {
 
 // ReadLimitConn returns a net.Conn whose io.Reader interface is rate-limited by limiter.
 func ReadLimitConn(conn net.Conn, limiter rateio.Limiter) net.Conn {
+	sw := &switchLimiter{Limiter: limiter}
 	return &limitedConn{
-		Conn:   conn,
-		Reader: rateio.NewReader(conn, limiter),
+		Conn:    conn,
+		Reader:  rateio.NewReader(conn, sw),
+		limiter: sw,
 	}
 }
 

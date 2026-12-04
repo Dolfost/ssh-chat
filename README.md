@@ -8,6 +8,104 @@
 
 Custom SSH server written in Go. Instead of a shell, you get a chat prompt.
 
+## This fork
+
+[Dolfost/ssh-chat](https://github.com/Dolfost/ssh-chat) adds three things to
+[shazow/ssh-chat](https://github.com/shazow/ssh-chat), for a chat that lives
+in a small terminal window and should look like one:
+
+- **Images**, never drawn into the chat. An image is a line of text,
+  `[img #3 png 512x512 48K]`; the picture is kept in the server's memory (not
+  on disk, not in the log) and shown only when asked for.
+- **Replies**: pick a message with the keyboard, type, and the line is sent
+  as an answer to it.
+- **Copying** a message to the clipboard from the keyboard, for terminals
+  where there is nothing to select text with.
+
+### Keys
+
+| Key | What it does |
+|---|---|
+| `Ctrl+R`, `Ctrl+T` | Pick a message, older or newer. The prompt shows it: `[you re them: what they said…]`. Type and press Enter to reply to it. |
+| `Ctrl+C` | Drop the pick. |
+| `Ctrl+Y` | Copy the picked message, or the last one, to your clipboard. The server asks your terminal to do it (OSC 52). |
+| `Ctrl+O` | Show the picked image, or the last one. Arrows (or `h` `j` `k` `l`) browse the others, any other key hides it. |
+
+`/keys` prints this in the chat, `/view [ID]` shows an image by its number.
+
+A reply takes two lines, the first one saying what it answers:
+
+```
+┌ ruslana: are you coming to lunch
+vlad: in ten minutes
+```
+
+In the log (`--log`) it is one line, `vlad: in ten minutes [re ruslana: are
+you coming to lunch]`. A reply to you rings the bell like a mention does.
+
+### Images
+
+The image is shown on the terminal's alternate screen, so the chat is back
+untouched when it goes and nothing of the picture stays in the scrollback.
+It also goes away when the window loses the keyboard focus.
+
+How it is drawn depends on the terminal: iTerm2's inline images (WezTerm,
+iTerm2, VS Code, Konsole, mintty) or the kitty graphics protocol (kitty,
+Ghostty; an animation shows its first frame). A WebP is converted to a PNG
+on the way, an animated one to its first frame: WezTerm does not decode
+them. GIFs stay animated. The server guesses the protocol from `TERM`;
+`/images iterm|kitty|off|auto` or `SSHCHAT_IMAGES` in the environment
+(`ssh -o SetEnv=SSHCHAT_IMAGES=kitty`) say otherwise. Sixel is not supported.
+
+A terminal carries text, so an image is sent over a second connection that
+runs a command instead of joining:
+
+```console
+$ ssh -p 2022 you@host img < cat.png             # send to the room
+$ ssh -p 2022 you@host img look at him < cat.png # with a caption
+$ ssh -p 2022 you@host get 3 > cat.png           # fetch image #3 back
+```
+
+The key tells the server who you are: the image is posted as the member who
+is in the room with the same key, so join first, and with a key. PNG, JPEG,
+GIF and WebP are taken, up to `--image-max-bytes` (8 MiB; 0 turns images
+off). The server keeps `--image-keep-bytes` of them (64 MiB) and drops the
+oldest first.
+
+### Pasting with Ctrl+V
+
+[contrib/ssh-chat-paste](contrib/ssh-chat-paste) sends the clipboard's image
+that way. It takes ssh's arguments, and its exit status says whether there
+was an image at all, so a terminal can bind Ctrl+V to "send the image, or
+else paste the text". For WezTerm:
+
+```lua
+local wezterm = require 'wezterm'
+
+local paste = wezterm.action_callback(function(window, pane)
+  local ok, sent = pcall(wezterm.run_child_process,
+    { 'ssh-chat-paste', '-p', '2022', 'you@host' })
+  if not (ok and sent) then
+    window:perform_action(wezterm.action.PasteFrom 'Clipboard', pane)
+  end
+end)
+
+config.keys = { { key = 'v', mods = 'CTRL', action = paste } }
+```
+
+It reads image data as it is (GIF first, so animations stay animated), and
+copied files (`text/uri-list`, what file managers and sticker pickers offer)
+if they are images. A copied video becomes a GIF, with ffmpeg.
+
+### Nix
+
+```nix
+inputs.ssh-chat.url = "github:Dolfost/ssh-chat";
+# packages.<system>.ssh-chat        the server
+# packages.<system>.ssh-chat-paste  the paste helper, with its dependencies
+# overlays.default                  both, replacing nixpkgs' ssh-chat
+```
+
 ## Demo
 
 Join the party:

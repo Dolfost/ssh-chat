@@ -100,6 +100,11 @@ type Terminal struct {
 	// new line after the input. It's useful for replacing the input with
 	// something else without echoing it.
 	enterClear bool
+
+	// overlay, when set, owns the screen: see ShowOverlay.
+	overlay *Overlay
+	// held is what Write was given while the overlay was up.
+	held []byte
 }
 
 // NewTerminal runs a VT100 terminal on the given ReadWriter. If the ReadWriter is
@@ -140,6 +145,8 @@ const (
 	keyClearScreen
 	keyPasteStart
 	keyPasteEnd
+	keyFocusIn
+	keyFocusOut
 )
 
 var (
@@ -202,6 +209,10 @@ func bytesToKey(b []byte, pasteActive bool) (rune, []byte) {
 			return keyHome, b[3:]
 		case 'F':
 			return keyEnd, b[3:]
+		case 'I':
+			return keyFocusIn, b[3:]
+		case 'O':
+			return keyFocusOut, b[3:]
 		}
 	}
 
@@ -482,6 +493,13 @@ func visualLength(runes []rune) int {
 // handleKey processes the given key and, optionally, returns a line of text
 // that the user has entered.
 func (t *Terminal) handleKey(key rune) (line string, ok bool) {
+	if t.overlay != nil {
+		t.overlayKey(key)
+		return
+	}
+	if key == keyFocusIn || key == keyFocusOut {
+		return
+	}
 	if t.pasteActive && key != keyEnter {
 		t.addKeyToLine(key)
 		return
@@ -700,6 +718,17 @@ func (t *Terminal) Write(buf []byte) (n int, err error) {
 	t.lock.Lock()
 	defer t.lock.Unlock()
 
+	if t.overlay != nil {
+		// The alternate screen is up: keep it for when the chat is back.
+		t.held = append(t.held, buf...)
+		return len(buf), nil
+	}
+	return t.write(buf)
+}
+
+func (t *Terminal) write(buf []byte) (n int, err error) {
+	// t.lock must be held at this point
+
 	if t.cursorX == 0 && t.cursorY == 0 {
 		// This is the easy case: there's nothing on the screen that we
 		// have to move out of the way.
@@ -786,6 +815,11 @@ func (t *Terminal) readLine() (line string, err error) {
 			key, rest = bytesToKey(rest, t.pasteActive)
 			if key == utf8.RuneError {
 				break
+			}
+			if t.overlay != nil {
+				// Keys belong to the overlay: no EOF, no paste.
+				t.handleKey(key)
+				continue
 			}
 			if !t.pasteActive {
 				if key == keyCtrlD {
@@ -882,8 +916,17 @@ func (t *Terminal) SetSize(width, height int) error {
 		width = 1
 	}
 
-	oldWidth := t.termWidth
+	oldWidth, oldHeight := t.termWidth, t.termHeight
 	t.termWidth, t.termHeight = width, height
+
+	if t.overlay != nil {
+		// The input line is on the other screen; ours to repaint here is
+		// the overlay.
+		if width != oldWidth || height != oldHeight {
+			t.drawOverlay()
+		}
+		return nil
+	}
 
 	switch {
 	case width == oldWidth:

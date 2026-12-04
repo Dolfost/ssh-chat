@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,9 +47,14 @@ type Host struct {
 	// Default theme
 	theme message.Theme
 
-	mu    sync.Mutex
-	motd  string
-	count int
+	mu       sync.Mutex
+	motd     string
+	count    int
+	uploads  map[string]rateio.Limiter  // per key fingerprint, see exec.go
+	sessions map[*message.User]*session // the terminals in the room
+
+	// images sent to the room, see images.go
+	images *ImageStore
 
 	// GetMOTD is used to reload the motd from an external source
 	GetMOTD func() (string, error)
@@ -64,6 +70,9 @@ func NewHost(listener *sshd.SSHListener, auth *Auth) *Host {
 		listener: listener,
 		commands: chat.Commands{},
 		auth:     auth,
+		uploads:  map[string]rateio.Limiter{},
+		sessions: map[*message.User]*session{},
+		images:   NewImageStore(DefaultImageMaxBytes, DefaultImageKeepBytes),
 	}
 
 	// Make our own commands registry instance.
@@ -80,6 +89,19 @@ func (h *Host) SetTheme(theme message.Theme) {
 	h.mu.Lock()
 	h.theme = theme
 	h.mu.Unlock()
+}
+
+// SetImages replaces the store that keeps the images sent to the room, to
+// change its limits. To be called before serving.
+func (h *Host) SetImages(store *ImageStore) {
+	h.images = store
+}
+
+// sessionOf returns the terminal session of a user in the room, if any.
+func (h *Host) sessionOf(u *message.User) *session {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.sessions[u]
 }
 
 // SetMotd sets the host's message of the day.
@@ -100,10 +122,17 @@ func (h *Host) isOp(conn sshd.Connection) bool {
 
 // Connect a specific Terminal to this host and its room.
 func (h *Host) Connect(term *sshd.Terminal) {
+	if command, ok := term.Exec(); ok {
+		// `ssh host command`: not somebody joining, see exec.go.
+		h.Exec(term, command)
+		return
+	}
+
 	id := NewIdentity(term.Conn)
 	user := message.NewUserScreen(id, term)
+	sess := &session{host: h, user: user, term: term}
 	user.OnChange = func() {
-		term.SetPrompt(GetPrompt(user))
+		term.SetPrompt(sess.prompt())
 		user.SetHighlight(user.ID())
 	}
 	cfg := user.Config()
@@ -169,13 +198,18 @@ func (h *Host) Connect(term *sshd.Terminal) {
 			if msg, ok := message.NewPublicMsg(cmd, user).ParseCommand(); ok {
 				h.Room.HandleMsg(msg)
 			}
+		case "SSHCHAT_IMAGES":
+			cmd := "/images " + e.Value
+			if msg, ok := message.NewPublicMsg(cmd, user).ParseCommand(); ok {
+				h.Room.HandleMsg(msg)
+			}
 		}
 	}
 
 	// Successfully joined.
 	if !apiMode {
-		term.SetPrompt(GetPrompt(user))
-		term.AutoCompleteCallback = h.AutoCompleteFunction(user)
+		term.SetPrompt(sess.prompt())
+		term.AutoCompleteCallback = sess.keys(h.AutoCompleteFunction(user))
 		user.SetHighlight(user.Name())
 	}
 
@@ -183,6 +217,15 @@ func (h *Host) Connect(term *sshd.Terminal) {
 	if h.isOp(term.Conn) {
 		member.IsOp = true
 	}
+	h.mu.Lock()
+	h.sessions[user] = sess
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.sessions, user)
+		h.mu.Unlock()
+	}()
+
 	ratelimit := rateio.NewSimpleLimiter(3, time.Second*3)
 
 	logger.Debugf("[%s] Joined: %s", term.Conn.RemoteAddr(), user.Name())
@@ -201,6 +244,9 @@ func (h *Host) Connect(term *sshd.Terminal) {
 			break
 		}
 
+		// The message picked with the keys, if any: this line answers it.
+		pick := sess.takePick()
+
 		err = ratelimit.Count(1)
 		if err != nil {
 			user.Send(message.NewSystemMsg("Message rejected: Rate limiting is in effect.", user))
@@ -217,6 +263,9 @@ func (h *Host) Connect(term *sshd.Terminal) {
 		}
 
 		m := message.ParseInput(line, user)
+		if pm, ok := m.(message.PublicMsg); ok && pick != nil {
+			m = pm.InReplyTo(*pick)
+		}
 
 		if !apiMode {
 			if m, ok := m.(*message.CommandMsg); ok {
@@ -427,6 +476,74 @@ func (h *Host) InitCommands(c *chat.Commands) {
 			}
 			room.Send(message.NewSystemMsg(whois, msg.From()))
 
+			return nil
+		},
+	})
+
+	c.Add(chat.Command{
+		Prefix:     "/view",
+		PrefixHelp: "[ID]",
+		Help:       "Show image number ID, or the last one. Arrows browse, any other key hides it.",
+		Handler: func(room *chat.Room, msg message.CommandMsg) error {
+			sess := h.sessionOf(msg.From())
+			if sess == nil {
+				return errors.New("no terminal to show it on")
+			}
+			args := msg.Args()
+			if len(args) == 0 {
+				sess.setPick(nil)
+				sess.openPick()
+				return nil
+			}
+			id, _ := strconv.Atoi(strings.TrimPrefix(args[0], "#"))
+			img := h.images.Get(id)
+			if img == nil {
+				return fmt.Errorf("no image %s (it may be too old to be kept)", args[0])
+			}
+			sess.view(img)
+			return nil
+		},
+	})
+
+	c.Add(chat.Command{
+		Prefix:     "/images",
+		PrefixHelp: "[auto|iterm|kitty|off]",
+		Help:       "How your terminal draws images: iterm for WezTerm, iTerm2, VS Code, Konsole; kitty for kitty, Ghostty.",
+		Handler: func(room *chat.Room, msg message.CommandMsg) error {
+			user := msg.From()
+			cfg := user.Config()
+			args := msg.Args()
+			if len(args) == 0 {
+				mode := cfg.Images
+				if mode == ImagesAuto {
+					mode = "auto"
+					if sess := h.sessionOf(user); sess != nil {
+						mode += ", which is " + sess.protocol() + " here"
+					}
+				}
+				room.Send(message.NewSystemMsg("Images: "+mode, user))
+				return nil
+			}
+			switch mode := strings.ToLower(args[0]); mode {
+			case "auto":
+				cfg.Images = ImagesAuto
+			case ImagesITerm, ImagesKitty, ImagesOff:
+				cfg.Images = mode
+			default:
+				return errors.New("must be one of: auto, iterm, kitty, off")
+			}
+			user.SetConfig(cfg)
+			room.Send(message.NewSystemMsg("Images: "+args[0], user))
+			return nil
+		},
+	})
+
+	c.Add(chat.Command{
+		Prefix: "/keys",
+		Help:   "Keys for replying, copying text and showing images.",
+		Handler: func(room *chat.Room, msg message.CommandMsg) error {
+			help := strings.Replace(keysHelp, "\n", message.Newline, -1)
+			room.Send(message.NewSystemMsg(help, msg.From()))
 			return nil
 		},
 	})

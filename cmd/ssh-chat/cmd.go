@@ -41,6 +41,9 @@ type Options struct {
 	Passphrase string   `long:"unsafe-passphrase" description:"Require an interactive passphrase to connect. Allowlist feature is more secure."`
 
 	RequirePubkey bool `long:"require-pubkey" description:"Refuse connections that do not present a public key, so every user has a key fingerprint. Any key is accepted. Has no effect with --unsafe-passphrase."`
+
+	ImageMaxBytes  int `long:"image-max-bytes" description:"Largest image accepted, in bytes. 0 turns images off." default:"8388608"`
+	ImageKeepBytes int `long:"image-keep-bytes" description:"How much image data to keep in memory, in bytes. The oldest images go first; nothing is written to disk." default:"67108864"`
 }
 
 const extraHelp = `There are hidden options and easter eggs in ssh-chat. The source code is a good
@@ -139,6 +142,7 @@ func main() {
 	host := sshchat.NewHost(s, auth)
 	host.SetTheme(message.Themes[0])
 	host.Version = Version
+	host.SetImages(sshchat.NewImageStore(options.ImageMaxBytes, options.ImageKeepBytes))
 
 	if options.Passphrase != "" {
 		auth.SetPassphrase(options.Passphrase)

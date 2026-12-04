@@ -198,9 +198,10 @@ func (u *User) SetHighlight(s string) error {
 
 func (u *User) render(m Message) string {
 	cfg := u.Config()
-	var out string
+	var out, quote string
 	switch m := m.(type) {
 	case PublicMsg:
+		quote = m.RenderQuote(cfg.Theme)
 		if u == m.From() {
 			u.mu.Lock()
 			u.lastMsg = m.Timestamp()
@@ -226,6 +227,10 @@ func (u *User) render(m Message) string {
 	default:
 		out += m.Render(cfg.Theme)
 	}
+	if quote != "" {
+		// A reply takes two lines: what it answers, then the answer.
+		quote += Newline
+	}
 	if cfg.Timeformat != nil {
 		ts := m.Timestamp()
 		if cfg.Timezone != nil {
@@ -233,9 +238,9 @@ func (u *User) render(m Message) string {
 		} else {
 			ts = ts.UTC()
 		}
-		return cfg.Theme.Timestamp(ts.Format(*cfg.Timeformat)) + "  " + out + Newline
+		return quote + cfg.Theme.Timestamp(ts.Format(*cfg.Timeformat)) + "  " + out + Newline
 	}
-	return out + Newline
+	return quote + out + Newline
 }
 
 // writeMsg renders the message and attempts to write it, will Close the user
@@ -278,6 +283,7 @@ type UserConfig struct {
 	Timeformat *string
 	Timezone   *time.Location
 	Theme      *Theme
+	Images     string // How this user's terminal draws images, "" to guess from its type
 }
 
 // Default user configuration to use

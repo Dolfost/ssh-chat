@@ -28,7 +28,7 @@ func parsePtyRequest(s []byte) (term string, width, height int, ok bool) {
 }
 
 func parseWinchRequest(s []byte) (width, height int, ok bool) {
-	width32, _, ok := parseUint32(s)
+	width32, s, ok := parseUint32(s)
 	if !ok {
 		return
 	}
