@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shazow/ssh-chat/chat/message"
 	"github.com/shazow/ssh-chat/sshd"
@@ -387,7 +388,14 @@ func TestHostKick(t *testing.T) {
 
 			<-kicked
 
-			if _, err := w.Write([]byte("am I still here?\r\n")); err != io.EOF {
+			// The kick was announced; the connection goes a moment later.
+			var err error
+			for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+				if _, err = w.Write([]byte("am I still here?\r\n")); err != nil {
+					break
+				}
+			}
+			if err != io.EOF {
 				return errors.New("expected to be kicked")
 			}
 

@@ -20,10 +20,10 @@ import (
 // memory only, and a client asks to see it. See session.go for the viewer.
 
 // DefaultImageMaxBytes is the largest image accepted unless configured.
-const DefaultImageMaxBytes = 8 << 20
+const DefaultImageMaxBytes = 32 << 20
 
 // DefaultImageKeepBytes is how much image data is kept unless configured.
-const DefaultImageKeepBytes = 64 << 20
+const DefaultImageKeepBytes = 256 << 20
 
 // maxImagePixels bounds what gets decoded for terminals that need a PNG.
 const maxImagePixels = 64 << 20
@@ -34,6 +34,7 @@ var ErrImagesDisabled = errors.New("images are disabled on this server")
 // Image is one picture sent to the room.
 type Image struct {
 	ID     int
+	Name   string // the file's name, if the sender gave one
 	Format string // png, jpeg, gif or webp
 	Width  int
 	Height int
@@ -48,7 +49,18 @@ type Image struct {
 
 // Label is the text that stands for the image in the chat.
 func (i *Image) Label() string {
-	return fmt.Sprintf("[img #%d %s %dx%d %s]", i.ID, i.Format, i.Width, i.Height, humanSize(len(i.Data)))
+	return fmt.Sprintf("[img #%d %s]", i.ID, i.Describe())
+}
+
+// Describe says what the image is: its file name, or its format when it
+// came without one (straight from a clipboard), then its dimensions and
+// size.
+func (i *Image) Describe() string {
+	what := i.Name
+	if what == "" {
+		what = i.Format
+	}
+	return fmt.Sprintf("%s %dx%d %s", what, i.Width, i.Height, humanSize(len(i.Data)))
 }
 
 // PNG returns the image as a PNG, for terminals that take nothing else.
@@ -131,8 +143,9 @@ func (s *ImageStore) MaxBytes() int {
 	return s.maxBytes
 }
 
-// Add checks that data is an image of a known format and keeps it.
-func (s *ImageStore) Add(data []byte, from string) (*Image, error) {
+// Add checks that data is an image of a known format and keeps it. name is
+// the file's name, empty if it has none.
+func (s *ImageStore) Add(data []byte, from, name string) (*Image, error) {
 	if s.maxBytes == 0 {
 		return nil, ErrImagesDisabled
 	}
@@ -148,6 +161,7 @@ func (s *ImageStore) Add(data []byte, from string) (*Image, error) {
 	}
 
 	img := &Image{
+		Name:   name,
 		Format: format,
 		Width:  cfg.Width,
 		Height: cfg.Height,

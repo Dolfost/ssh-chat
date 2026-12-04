@@ -198,10 +198,11 @@ func (u *User) SetHighlight(s string) error {
 
 func (u *User) render(m Message) string {
 	cfg := u.Config()
-	var out, quote string
+	var out, quote, mark string
 	switch m := m.(type) {
 	case PublicMsg:
 		quote = m.RenderQuote(cfg.Theme)
+		mark = m.RenderReplyMark(cfg.Theme)
 		if u == m.From() {
 			u.mu.Lock()
 			u.lastMsg = m.Timestamp()
@@ -228,7 +229,8 @@ func (u *User) render(m Message) string {
 		out += m.Render(cfg.Theme)
 	}
 	if quote != "" {
-		// A reply takes two lines: what it answers, then the answer.
+		// A reply takes two lines: what it answers, then the answer,
+		// indented under it.
 		quote += Newline
 	}
 	if cfg.Timeformat != nil {
@@ -238,9 +240,9 @@ func (u *User) render(m Message) string {
 		} else {
 			ts = ts.UTC()
 		}
-		return quote + cfg.Theme.Timestamp(ts.Format(*cfg.Timeformat)) + "  " + out + Newline
+		return quote + mark + cfg.Theme.Timestamp(ts.Format(*cfg.Timeformat)) + "  " + out + Newline
 	}
-	return quote + out + Newline
+	return quote + mark + out + Newline
 }
 
 // writeMsg renders the message and attempts to write it, will Close the user

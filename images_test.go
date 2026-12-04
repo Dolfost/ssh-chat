@@ -42,20 +42,20 @@ func TestImageStore(t *testing.T) {
 	one := testPNG(t, 3, 2)
 	store := NewImageStore(len(one), 2*len(one))
 
-	if _, err := store.Add([]byte("not an image"), "foo"); err == nil {
+	if _, err := store.Add([]byte("not an image"), "foo", ""); err == nil {
 		t.Error("took text for an image")
 	}
-	if _, err := store.Add(nil, "foo"); err == nil {
+	if _, err := store.Add(nil, "foo", ""); err == nil {
 		t.Error("took nothing for an image")
 	}
-	if _, err := store.Add(testPNG(t, 300, 200), "foo"); err == nil {
+	if _, err := store.Add(testPNG(t, 300, 200), "foo", ""); err == nil {
 		t.Error("took an image over the size limit")
 	}
 	if store.Latest() != nil {
 		t.Error("rejected images were kept")
 	}
 
-	a, err := store.Add(one, "foo")
+	a, err := store.Add(one, "foo", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestImageStore(t *testing.T) {
 	if got, want := a.Label(), "[img #1 png 3x2 "+humanSize(len(one))+"]"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	b, _ := store.Add(one, "bar")
+	b, _ := store.Add(one, "bar", "")
 	if store.Step(a.ID, 1) != b || store.Step(b.ID, -1) != a {
 		t.Error("stepping between two images")
 	}
@@ -74,7 +74,7 @@ func TestImageStore(t *testing.T) {
 	}
 
 	// A third one pushes the oldest out.
-	c, _ := store.Add(one, "baz")
+	c, _ := store.Add(one, "baz", "")
 	if store.Get(a.ID) != nil {
 		t.Error("oldest image kept past the limit")
 	}
@@ -85,14 +85,14 @@ func TestImageStore(t *testing.T) {
 		t.Errorf("position: got %d/%d, want 2/2", n, of)
 	}
 
-	if _, err := NewImageStore(0, 0).Add(one, "foo"); err != ErrImagesDisabled {
+	if _, err := NewImageStore(0, 0).Add(one, "foo", ""); err != ErrImagesDisabled {
 		t.Errorf("disabled store: got %v", err)
 	}
 }
 
 func TestImagePNG(t *testing.T) {
 	store := NewImageStore(1<<20, 1<<20)
-	img, err := store.Add(testGIF(t, 5, 4), "foo")
+	img, err := store.Add(testGIF(t, 5, 4), "foo", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,11 +240,21 @@ func TestHostImageCommand(t *testing.T) {
 		t.Errorf("image not kept as sent: %+v", img)
 	}
 
+	// A file name comes percent-encoded and is shown in place of the format,
+	// without the directories it was in.
+	if _, stderr, err := runCommand(addr, "foo", key, "img -n /home/foo/my%20cat.png so fluffy", data); err != nil {
+		t.Fatalf("named image refused: %v: %s", err, stderr)
+	}
+	expect("[img #2 my cat.png 3x2 " + humanSize(len(data)) + "] so fluffy")
+	if img := host.images.Get(2); img == nil || img.Name != "my cat.png" {
+		t.Errorf("name not kept: %+v", img)
+	}
+
 	stdout, stderr, err = runCommand(addr, "foo", key, "get 1", nil)
 	if err != nil || !bytes.Equal(stdout, data) {
 		t.Errorf("get: %v: %s", err, stderr)
 	}
-	if _, _, err = runCommand(addr, "foo", key, "get 2", nil); err == nil {
+	if _, _, err = runCommand(addr, "foo", key, "get 9", nil); err == nil {
 		t.Error("got an image that does not exist")
 	}
 	if _, stderr, err = runCommand(addr, "foo", key, "frobnicate", nil); err == nil || !strings.Contains(string(stderr), "usage:") {
@@ -258,7 +268,7 @@ func TestHostImageCommand(t *testing.T) {
 	if _, stderr, err = runCommand(addr, "foo", key, "img", big); err != nil {
 		t.Errorf("larger image refused: %v: %s", err, stderr)
 	}
-	expect("[img #2 png 600x600")
+	expect("[img #3 png 600x600")
 }
 
 func TestHostReplyAndCopy(t *testing.T) {
@@ -341,4 +351,22 @@ func TestHostReplyAndCopy(t *testing.T) {
 	barIn.Write([]byte("\x19"))
 	// base64("copy me")
 	expect(barOut, "\x1b]52;c;Y29weSBtZQ==\a")
+}
+
+func TestCleanName(t *testing.T) {
+	for in, want := range map[string]string{
+		"cat.png":                       "cat.png",
+		"my%20cat.png":                  "my cat.png",
+		"/tmp/x/%D0%BA%D1%96%D1%82.gif": "кіт.gif",
+		`C:\pics\cat.png`:               "cat.png",
+		"bad%zzname.png":                "bad%zzname.png",
+		"evil%1b%5B2Jname.png":          "evil [2Jname.png",
+		"..":                            "..",
+		"/":                             "",
+		"":                              "",
+	} {
+		if got := cleanName(in); got != want {
+			t.Errorf("cleanName(%q): got %q, want %q", in, got, want)
+		}
+	}
 }

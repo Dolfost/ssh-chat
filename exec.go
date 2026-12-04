@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -19,21 +21,25 @@ import (
 // A terminal carries text, so images take another road: a second connection
 // with the same key that runs a command instead of joining the room.
 //
-//	ssh -p PORT NAME@HOST img [CAPTION] < FILE    send an image to the room
+//	ssh -p PORT NAME@HOST img [-n FILENAME] [CAPTION] < FILE
+//	                                              send an image to the room
 //	ssh -p PORT NAME@HOST get ID > FILE           fetch an image back
 //
 // The key says who is asking: the command acts as the room member who joined
 // with it, so one has to be in the room first.
 
-const execUsage = `usage: img [CAPTION] < FILE   send an image to the room (png, jpeg, gif, webp)
+const execUsage = `usage: img [-n FILENAME] [CAPTION] < FILE
+                              send an image to the room (png, jpeg, gif, webp);
+                              FILENAME is shown with it, %20 for a space
        get ID > FILE          fetch image number ID
 `
 
 // execTimeout bounds a command, the upload included.
 const execTimeout = 2 * time.Minute
 
-// captionLen is how long an image's caption may be.
+// captionLen is how long an image's caption may be, nameLen its file name.
 const captionLen = 200
+const nameLen = 48
 
 // Exec runs the command of a session that asked for one instead of a shell,
 // then ends the session.
@@ -61,7 +67,12 @@ func (h *Host) exec(term *sshd.Terminal, args []string) error {
 		if err != nil {
 			return err
 		}
-		err = h.execImg(term, member, strings.Join(args[1:], " "))
+		args = args[1:]
+		name := ""
+		if len(args) >= 2 && args[0] == "-n" {
+			name, args = cleanName(args[1]), args[2:]
+		}
+		err = h.execImg(term, member, name, strings.Join(args, " "))
 		if err != nil {
 			// The paste was most likely a key press in the chat window:
 			// that is where the reason has to show up.
@@ -87,7 +98,7 @@ func (h *Host) exec(term *sshd.Terminal, args []string) error {
 }
 
 // execImg reads an image from the session and sends it to the room as member.
-func (h *Host) execImg(term *sshd.Terminal, member *chat.Member, caption string) error {
+func (h *Host) execImg(term *sshd.Terminal, member *chat.Member, name, caption string) error {
 	max := h.images.MaxBytes()
 	if max == 0 {
 		return ErrImagesDisabled
@@ -104,7 +115,7 @@ func (h *Host) execImg(term *sshd.Terminal, member *chat.Member, caption string)
 	if err != nil {
 		return err
 	}
-	img, err := h.images.Add(data, member.Name())
+	img, err := h.images.Add(data, member.Name(), name)
 	if err != nil {
 		return err
 	}
@@ -170,4 +181,20 @@ func printable(r rune) rune {
 		return ' '
 	}
 	return r
+}
+
+// cleanName turns the file name given to img into what is shown: a command
+// line is split at spaces, so the name comes percent-encoded, and only its
+// last path element is anybody's business.
+func cleanName(raw string) string {
+	name, err := url.PathUnescape(raw)
+	if err != nil {
+		name = raw
+	}
+	name = path.Base(strings.ReplaceAll(name, `\`, "/"))
+	name = message.Shorten(strings.Map(printable, name), nameLen)
+	if name == "." || name == "/" {
+		return ""
+	}
+	return name
 }

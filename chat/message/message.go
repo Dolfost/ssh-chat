@@ -146,7 +146,13 @@ func Shorten(s string, n int) string {
 }
 
 // RenderQuote renders the line shown above a reply: who and what it
-// answers. Empty when the message is not a reply.
+// answers. Empty when the message is not a reply. The answer itself goes
+// under it behind RenderReplyMark, so the two read as one block and the
+// message after them does not look like more of the answer:
+//
+//	┌ foo: are you coming to lunch
+//	└ bar: in ten minutes
+//	bar: save me a seat
 func (m PublicMsg) RenderQuote(t *Theme) string {
 	if m.reply == nil {
 		return ""
@@ -156,6 +162,18 @@ func (m PublicMsg) RenderQuote(t *Theme) string {
 		return s
 	}
 	return t.ColorSys(s)
+}
+
+// RenderReplyMark renders what a reply's own line starts with, indenting it
+// under its quote. Empty when the message is not a reply.
+func (m PublicMsg) RenderReplyMark(t *Theme) string {
+	if m.reply == nil {
+		return ""
+	}
+	if t == nil {
+		return "└ "
+	}
+	return t.ColorSys("└") + " "
 }
 
 func (m PublicMsg) From() *User {

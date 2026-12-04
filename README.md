@@ -33,11 +33,13 @@ in a small terminal window and should look like one:
 
 `/keys` prints this in the chat, `/view [ID]` shows an image by its number.
 
-A reply takes two lines, the first one saying what it answers:
+A reply takes two lines, the first one saying what it answers and the answer
+indented under it, so that the next message does not read as more of it:
 
 ```
 ┌ ruslana: are you coming to lunch
-vlad: in ten minutes
+└ vlad: in ten minutes
+vlad: save me a seat
 ```
 
 In the log (`--log`) it is one line, `vlad: in ten minutes [re ruslana: are
@@ -47,7 +49,9 @@ you coming to lunch]`. A reply to you rings the bell like a mention does.
 
 The image is shown on the terminal's alternate screen, so the chat is back
 untouched when it goes and nothing of the picture stays in the scrollback.
-It also goes away when the window loses the keyboard focus.
+It also goes away when the window loses the keyboard focus. While it is up,
+its number is in the top right corner and a line at the bottom says who sent
+it and what it is.
 
 How it is drawn depends on the terminal: iTerm2's inline images (WezTerm,
 iTerm2, VS Code, Konsole, mintty) or the kitty graphics protocol (kitty,
@@ -63,13 +67,16 @@ runs a command instead of joining:
 ```console
 $ ssh -p 2022 you@host img < cat.png             # send to the room
 $ ssh -p 2022 you@host img look at him < cat.png # with a caption
+$ ssh -p 2022 you@host img -n cat.png < cat.png  # with its file name
 $ ssh -p 2022 you@host get 3 > cat.png           # fetch image #3 back
 ```
 
 The key tells the server who you are: the image is posted as the member who
-is in the room with the same key, so join first, and with a key. PNG, JPEG,
-GIF and WebP are taken, up to `--image-max-bytes` (8 MiB; 0 turns images
-off). The server keeps `--image-keep-bytes` of them (64 MiB) and drops the
+is in the room with the same key, so join first, and with a key. A file name
+given with `-n` (`%20` for a space) is shown in place of the format:
+`[img #3 cat.png 512x512 48K]`. PNG, JPEG,
+GIF and WebP are taken, up to `--image-max-bytes` (32 MiB; 0 turns images
+off). The server keeps `--image-keep-bytes` of them (256 MiB) and drops the
 oldest first.
 
 ### Pasting with Ctrl+V
@@ -95,7 +102,8 @@ config.keys = { { key = 'v', mods = 'CTRL', action = paste } }
 
 It reads image data as it is (GIF first, so animations stay animated), and
 copied files (`text/uri-list`, what file managers and sticker pickers offer)
-if they are images. A copied video becomes a GIF, with ffmpeg.
+if they are images, under their file names. A copied video becomes a GIF,
+with ffmpeg.
 
 ### Nix
 

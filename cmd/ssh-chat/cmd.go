@@ -42,8 +42,8 @@ type Options struct {
 
 	RequirePubkey bool `long:"require-pubkey" description:"Refuse connections that do not present a public key, so every user has a key fingerprint. Any key is accepted. Has no effect with --unsafe-passphrase."`
 
-	ImageMaxBytes  int `long:"image-max-bytes" description:"Largest image accepted, in bytes. 0 turns images off." default:"8388608"`
-	ImageKeepBytes int `long:"image-keep-bytes" description:"How much image data to keep in memory, in bytes. The oldest images go first; nothing is written to disk." default:"67108864"`
+	ImageMaxBytes  int `long:"image-max-bytes" description:"Largest image accepted, in bytes. 0 turns images off." default:"33554432"`
+	ImageKeepBytes int `long:"image-keep-bytes" description:"How much image data to keep in memory, in bytes. The oldest images go first; nothing is written to disk." default:"268435456"`
 }
 
 const extraHelp = `There are hidden options and easter eggs in ssh-chat. The source code is a good

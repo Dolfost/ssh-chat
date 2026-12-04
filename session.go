@@ -213,8 +213,8 @@ func (s *session) view(img *Image) {
 	s.term.ShowOverlay(overlay)
 }
 
-// draw renders img for a screen of cols by rows: the picture centred, and a
-// line about it at the bottom.
+// draw renders img for a screen of cols by rows: the picture centred, a line
+// about it at the bottom and its number in the corner.
 func (s *session) draw(img *Image, proto string, cols, rows int) []byte {
 	// Without the window's pixel size, assume cells on the narrow side, so
 	// the picture comes out a little small rather than too tall.
@@ -246,7 +246,7 @@ func (s *session) draw(img *Image, proto string, cols, rows int) []byte {
 	}
 
 	n, of := s.host.images.Position(img.ID)
-	status := fmt.Sprintf("#%d %s %s %dx%d %s", img.ID, img.From, img.Format, img.Width, img.Height, humanSize(len(img.Data)))
+	status := fmt.Sprintf("#%d %s: %s", img.ID, img.From, img.Describe())
 	if of > 1 {
 		status += fmt.Sprintf("  %d/%d, arrows browse", n, of)
 	}
@@ -255,6 +255,12 @@ func (s *session) draw(img *Image, proto string, cols, rows int) []byte {
 		status = string(r[:cols-1])
 	}
 	fmt.Fprintf(&buf, "\x1b[%d;1H%s%s%s", rows, message.Dim, status, message.Reset)
+
+	// Its number in the top right corner, over the picture if it reaches that
+	// far: the one to quote for /view, and the place to look while browsing.
+	if corner := fmt.Sprintf(" #%d ", img.ID); len(corner) <= cols {
+		fmt.Fprintf(&buf, "\x1b[1;%dH%s%s%s", cols-len(corner)+1, message.Invert, corner, message.Reset)
+	}
 	return buf.Bytes()
 }
 

@@ -30,10 +30,10 @@ func TestReply(t *testing.T) {
 	}
 
 	// A user sees the quote on a line of its own, above the answer.
-	if got, want := foo.render(reply), "┌ foo: are you coming to lunch"+Newline+"bar: yes"+Newline; got != want {
+	if got, want := foo.render(reply), "┌ foo: are you coming to lunch"+Newline+"└ bar: yes"+Newline; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	if got, want := bar.render(reply), "┌ foo: are you coming to lunch"+Newline+"[bar] yes"+Newline; got != want {
+	if got, want := bar.render(reply), "┌ foo: are you coming to lunch"+Newline+"└ [bar] yes"+Newline; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 

@@ -25,7 +25,7 @@ func TestWebP(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		img, err := store.Add(data, "foo")
+		img, err := store.Add(data, "foo", "")
 		if err != nil {
 			t.Errorf("%s: not taken: %v", name, err)
 			continue
@@ -62,7 +62,7 @@ func TestWebP(t *testing.T) {
 func TestPortable(t *testing.T) {
 	store := NewImageStore(1<<20, 1<<20)
 	gif := testGIF(t, 5, 4)
-	img, err := store.Add(gif, "foo")
+	img, err := store.Add(gif, "foo", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,8 +18,8 @@
 #
 # Reads the clipboard with wl-paste (Wayland), xclip (X11) or pngpaste
 # (macOS). Image data is taken as it is. A copied file (text/uri-list, what
-# file managers and sticker pickers offer) is sent if it is an image; a video
-# is turned into a GIF first, with ffmpeg.
+# file managers and sticker pickers offer) is sent if it is an image, under
+# its file name; a video is turned into a GIF first, with ffmpeg.
 
 set -u
 
@@ -40,8 +40,12 @@ fail() {
 	exit 2
 }
 
-send() { # image on stdin; the script's exit status
-	ssh -T -o BatchMode=yes "$@" img >/dev/null || return 2
+ssh_args=("$@")
+
+# send [NAME]: the image on stdin goes to the room, under the file name NAME
+# (percent-encoded) if there is one. Returns the script's exit status.
+send() {
+	ssh -T -o BatchMode=yes "${ssh_args[@]}" img ${1:+-n "$1"} >/dev/null || return 2
 }
 
 # What the clipboard offers, one MIME type per line, and how to read one.
@@ -54,7 +58,7 @@ elif [ -n "${DISPLAY:-}" ] && command -v xclip >/dev/null 2>&1; then
 elif command -v pngpaste >/dev/null 2>&1; then
 	# macOS: pngpaste knows one thing, and fails when it is not there.
 	if pngpaste - >/dev/null 2>&1; then
-		pngpaste - | send "$@"
+		pngpaste - | send
 		exit $?
 	fi
 	exit 1
@@ -68,7 +72,7 @@ has() { printf '%s\n' "$types" | grep -qxF "$1"; }
 # Image data. GIF first: for an animation it is the only offer that moves.
 for type in image/gif image/png image/webp image/jpeg; do
 	if has "$type"; then
-		clip "$type" | send "$@"
+		clip "$type" | send
 		exit $?
 	fi
 done
@@ -77,13 +81,14 @@ done
 has text/uri-list || exit 1
 uri=$(clip text/uri-list | tr -d '\r' | grep -m1 '^file://') || exit 1
 path=${uri#file://}
+name=${uri##*/}                         # still percent-encoded, as img -n wants it
 path=/${path#*/}                         # drop a host name, if any
 path=$(printf '%b' "${path//%/\\x}")     # percent-decode
 [ -r "$path" ] || exit 1
 
 case $(file --brief --mime-type -- "$path" 2>/dev/null) in
 image/png | image/jpeg | image/gif | image/webp)
-	send "$@" <"$path"
+	send "$name" <"$path"
 	exit $?
 	;;
 video/*)
@@ -94,7 +99,7 @@ video/*)
 	ffmpeg -nostdin -v error -y -t "$SSH_CHAT_GIF_SECONDS" -i "$path" -an -loop 0 -f gif \
 		-vf "fps=12,scale='min($s,iw)':'min($s,ih)':force_original_aspect_ratio=decrease:flags=lanczos,split[a][b];[a]palettegen=reserve_transparent=1[p];[b][p]paletteuse" \
 		"$gif" || fail "ffmpeg could not convert $(basename -- "$path")"
-	send "$@" <"$gif"
+	send "${name%.*}.gif" <"$gif"
 	exit $?
 	;;
 esac
