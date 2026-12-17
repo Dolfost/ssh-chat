@@ -99,6 +99,20 @@ var timeformatDatetime = "2006-01-02 15:04:05"
 
 var timeformatTime = "15:04"
 
+// Timeformat returns the layout /timestamp uses for a mode, "time" or
+// "datetime", and nil for "off" or "": what a server default is set from.
+func Timeformat(mode string) (*string, error) {
+	switch mode {
+	case "time":
+		return &timeformatTime, nil
+	case "datetime":
+		return &timeformatDatetime, nil
+	case "", "off":
+		return nil, nil
+	}
+	return nil, errors.New("timestamp value must be one of: time, datetime, off")
+}
+
 var defaultCommands *Commands
 
 func init() {

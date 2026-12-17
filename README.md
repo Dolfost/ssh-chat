@@ -45,6 +45,13 @@ vlad: save me a seat
 In the log (`--log`) it is one line, `vlad: in ten minutes [re ruslana: are
 you coming to lunch]`. A reply to you rings the bell like a mention does.
 
+### Timestamps by default
+
+`--timestamp time` (or `datetime`) starts everyone with the time in front of
+each message, and `--timezone Europe/Kyiv` says whose clock that is, summer
+time included; without it the time is UTC. `/timestamp` still turns it off
+or sets another offset for oneself. The log stays in UTC.
+
 ### Images
 
 The image is shown on the terminal's alternate screen, so the chat is back

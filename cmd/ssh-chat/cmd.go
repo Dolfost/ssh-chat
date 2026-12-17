@@ -9,6 +9,10 @@ import (
 	"os/signal"
 	"os/user"
 	"strings"
+	"time"
+	// The zone database in the binary: --timezone must not depend on what
+	// the host, a container or a service sandbox has under /usr/share.
+	_ "time/tzdata"
 
 	"github.com/alexcesaro/log"
 	"github.com/alexcesaro/log/golog"
@@ -44,6 +48,9 @@ type Options struct {
 
 	ImageMaxBytes  int `long:"image-max-bytes" description:"Largest image accepted, in bytes. 0 turns images off." default:"33554432"`
 	ImageKeepBytes int `long:"image-keep-bytes" description:"How much image data to keep in memory, in bytes. The oldest images go first; nothing is written to disk." default:"268435456"`
+
+	Timestamp string `long:"timestamp" description:"Prefix messages with a timestamp for everyone who joins: time, datetime or off. /timestamp still changes it for oneself." default:"off"`
+	Timezone  string `long:"timezone" description:"Time zone of the timestamps unless a user sets an offset, as an IANA name (Europe/Kyiv). UTC when not given."`
 }
 
 const extraHelp = `There are hidden options and easter eggs in ssh-chat. The source code is a good
@@ -106,6 +113,22 @@ func main() {
 		chat.SetLogger(os.Stderr)
 		sshd.SetLogger(os.Stderr)
 		message.SetLogger(os.Stderr)
+	}
+
+	// What everyone joins with; /timestamp and SSHCHAT_TIMESTAMP change it
+	// per user. Checked before the socket is opened: a typo in a zone name
+	// should not start a server that silently shows UTC.
+	timeformat, err := chat.Timeformat(options.Timestamp)
+	if err != nil {
+		fail(9, "Bad --timestamp: %v\n", err)
+	}
+	message.DefaultUserConfig.Timeformat = timeformat
+	if options.Timezone != "" {
+		tz, err := time.LoadLocation(options.Timezone)
+		if err != nil {
+			fail(9, "Bad --timezone: %v\n", err)
+		}
+		message.DefaultUserConfig.Timezone = tz
 	}
 
 	auth := sshchat.NewAuth()
